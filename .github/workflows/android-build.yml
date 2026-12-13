@@ -1,4 +1,3 @@
-
 name: Build URBAN LIFE Android APK
 
 on:
@@ -28,167 +27,104 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Locate Android SDK
-        shell: bash
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android packages
         run: |
-          set -euxo pipefail
-
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-
-          test -d "$SDK_ROOT/cmdline-tools"
-
-          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" \
-            -type f -name sdkmanager | sort -V | tail -n 1)"
-
-          test -n "$SDKMANAGER"
-          test -x "$SDKMANAGER"
-
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
-
-          "$SDKMANAGER" --version
-
-      - name: Install Android SDK packages
-        shell: bash
-        run: |
-          set -euxo pipefail
-
-          yes | "$SDKMANAGER" \
-            --sdk_root="$ANDROID_HOME" \
-            --licenses || true
-
-          "$SDKMANAGER" \
-            --sdk_root="$ANDROID_HOME" \
-            --install \
+          sdkmanager --install \
             "platform-tools" \
-            "platforms;android-33" \
-            "build-tools;33.0.2"
-
-          "$SDKMANAGER" \
-            --sdk_root="$ANDROID_HOME" \
-            --list_installed
+            "platforms;android-34" \
+            "build-tools;34.0.0"
 
       - name: Install Godot 4.3
-        shell: bash
         run: |
-          set -euxo pipefail
-
           mkdir -p "$HOME/godot"
-
-          curl -L --fail --retry 3 \
-            -o "$HOME/godot/godot.zip" \
-            "https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip"
-
+          curl -L --fail -o "$HOME/godot/godot.zip" \
+            https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
           unzip -q "$HOME/godot/godot.zip" -d "$HOME/godot"
-
-          sudo install -m 0755 \
+          sudo install -m 755 \
             "$HOME/godot/Godot_v4.3-stable_linux.x86_64" \
             /usr/local/bin/godot
-
           godot --version
 
-      - name: Install Godot Android export templates
-        shell: bash
+      - name: Install Godot export templates
         run: |
-          set -euxo pipefail
-
-          TEMPLATE_DIR="$HOME/.local/share/godot/export_templates/4.3.stable"
-
-          mkdir -p "$HOME/godot/templates"
-          mkdir -p "$TEMPLATE_DIR"
-
-          curl -L --fail --retry 3 \
-            -o "$HOME/godot/templates.tpz" \
-            "https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz"
-
-          unzip -q "$HOME/godot/templates.tpz" \
-            -d "$HOME/godot/templates"
-
-          test -d "$HOME/godot/templates/templates"
-
-          cp -a "$HOME/godot/templates/templates/." \
-            "$TEMPLATE_DIR/"
-
-          test -s "$TEMPLATE_DIR/android_debug.apk"
-          test -s "$TEMPLATE_DIR/android_release.apk"
+          mkdir -p "$HOME/.local/share/godot/export_templates/4.3.stable"
+          curl -L --fail -o "$HOME/templates.tpz" \
+            https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
+          mkdir -p "$HOME/templates"
+          unzip -q "$HOME/templates.tpz" -d "$HOME/templates"
+          cp -a "$HOME/templates/templates/." \
+            "$HOME/.local/share/godot/export_templates/4.3.stable/"
 
       - name: Extract game project
-        shell: bash
         run: |
-          set -euxo pipefail
-
-          ZIP_FILE="$(find . -maxdepth 1 -type f \
-            -name 'URBAN_LIFE_FINAL*.zip' | head -n 1)"
-
+          set -eux
+          ZIP_FILE=$(find . -maxdepth 1 -name 'URBAN_LIFE_FINAL*.zip' | head -n 1)
           test -n "$ZIP_FILE"
-
-          rm -rf extracted
-          mkdir -p extracted
-
+          mkdir extracted
           unzip -q "$ZIP_FILE" -d extracted
-
-          PROJECT_FILE="$(find extracted -type f \
-            -name project.godot -print -quit)"
-
+          PROJECT_FILE=$(find extracted -name project.godot -print -quit)
           test -n "$PROJECT_FILE"
+          PROJECT_DIR=$(dirname "$PROJECT_FILE")
+          mkdir -p game
+          cp -a "$PROJECT_DIR/." game/
+          test -f game/project.godot
 
-          PROJECT_DIR="$(dirname "$PROJECT_FILE")"
-
-          test -f "$PROJECT_DIR/export_presets.cfg"
-
-          cp -a "$PROJECT_DIR/." .
-
-          rm -rf extracted
-
-          test -f project.godot
-          test -f export_presets.cfg
-
-      - name: Configure Godot Android paths
-        shell: bash
+      - name: Generate Android export preset
+        working-directory: game
         run: |
-          set -euxo pipefail
+          cat > export_presets.cfg <<'PRESET'
+          [preset.0]
+          name="Android"
+          platform="Android"
+          runnable=true
+          dedicated_server=false
+          custom_features=""
+          export_filter="all_resources"
+          include_filter=""
+          exclude_filter=""
+          export_path=""
+          patches=PackedStringArray()
 
+          [preset.0.options]
+          custom_template/debug=""
+          custom_template/release=""
+          gradle_build/use_gradle_build=false
+          architectures/armeabi-v7a=false
+          architectures/arm64-v8a=true
+          architectures/x86=false
+          architectures/x86_64=false
+          package/unique_name="com.aerifvx.urbanlife"
+          package/name="URBAN LIFE"
+          version/code=1
+          version/name="1.0"
+          PRESET
+
+      - name: Configure Android paths
+        run: |
           mkdir -p "$HOME/.config/godot"
-
           cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF
           [gd_resource type="EditorSettings" format=3]
-
           [resource]
           export/android/java_sdk_path = "$JAVA_HOME"
           export/android/android_sdk_path = "$ANDROID_HOME"
           EOF
 
-          cat "$HOME/.config/godot/editor_settings-4.tres"
-
-      - name: Import game project
-        shell: bash
+      - name: Import project
         run: |
-          set -euxo pipefail
-
-          godot --headless \
-            --editor \
-            --path . \
-            --quit
+          godot --headless --editor --path game --quit
 
       - name: Export Android APK
-        shell: bash
         run: |
-          set -euxo pipefail
-
           mkdir -p build
-
-          godot --headless \
-            --verbose \
-            --path . \
-            --export-debug "Android" \
-            build/URBAN_LIFE.apk
-
+          godot --headless --path game \
+            --export-debug "Android" build/URBAN_LIFE.apk
           test -s build/URBAN_LIFE.apk
-
           ls -lh build/URBAN_LIFE.apk
 
-      - name: Upload Android APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: URBAN-LIFE-Android-APK
