@@ -1,3 +1,4 @@
+
 name: Build URBAN LIFE Android APK
 
 on:
@@ -16,6 +17,11 @@ jobs:
   android:
     name: Build Android APK
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      ANDROID_HOME: ${{ runner.temp }}/android-sdk
+      ANDROID_SDK_ROOT: ${{ runner.temp }}/android-sdk
 
     steps:
       - name: Checkout repository
@@ -27,49 +33,66 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android packages
+      - name: Install Android SDK
+        shell: bash
         run: |
-          sdkmanager --install \
+          set -euxo pipefail
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          curl -fL --retry 3 \
+            https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip \
+            -o "$RUNNER_TEMP/android-tools.zip"
+          mkdir -p "$RUNNER_TEMP/android-tools"
+          unzip -q "$RUNNER_TEMP/android-tools.zip" -d "$RUNNER_TEMP/android-tools"
+          mv "$RUNNER_TEMP/android-tools/cmdline-tools" \
+            "$ANDROID_HOME/cmdline-tools/latest"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            --sdk_root="$ANDROID_HOME" --licenses
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            --sdk_root="$ANDROID_HOME" --install \
             "platform-tools" \
             "platforms;android-34" \
             "build-tools;34.0.0"
 
       - name: Install Godot 4.3
         run: |
-          mkdir -p "$HOME/godot"
-          curl -L --fail -o "$HOME/godot/godot.zip" \
-            https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
-          unzip -q "$HOME/godot/godot.zip" -d "$HOME/godot"
+          set -euxo pipefail
+          mkdir -p "$RUNNER_TEMP/godot"
+          curl -fL --retry 3 \
+            https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip \
+            -o "$RUNNER_TEMP/godot/godot.zip"
+          unzip -q "$RUNNER_TEMP/godot/godot.zip" -d "$RUNNER_TEMP/godot"
           sudo install -m 755 \
-            "$HOME/godot/Godot_v4.3-stable_linux.x86_64" \
+            "$RUNNER_TEMP/godot/Godot_v4.3-stable_linux.x86_64" \
             /usr/local/bin/godot
           godot --version
 
       - name: Install Godot export templates
         run: |
-          mkdir -p "$HOME/.local/share/godot/export_templates/4.3.stable"
-          curl -L --fail -o "$HOME/templates.tpz" \
-            https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
-          mkdir -p "$HOME/templates"
-          unzip -q "$HOME/templates.tpz" -d "$HOME/templates"
-          cp -a "$HOME/templates/templates/." \
-            "$HOME/.local/share/godot/export_templates/4.3.stable/"
+          set -euxo pipefail
+          TEMPLATE_DIR="$HOME/.local/share/godot/export_templates/4.3.stable"
+          mkdir -p "$TEMPLATE_DIR" "$RUNNER_TEMP/templates"
+          curl -fL --retry 3 \
+            https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz \
+            -o "$RUNNER_TEMP/templates/templates.tpz"
+          unzip -q "$RUNNER_TEMP/templates/templates.tpz" \
+            -d "$RUNNER_TEMP/templates"
+          cp -a "$RUNNER_TEMP/templates/templates/." "$TEMPLATE_DIR/"
+          test -f "$TEMPLATE_DIR/android_debug.apk"
 
       - name: Extract game project
         run: |
-          set -eux
-          ZIP_FILE=$(find . -maxdepth 1 -name 'URBAN_LIFE_FINAL*.zip' | head -n 1)
+          set -euxo pipefail
+          ZIP_FILE="$(find . -maxdepth 1 -type f \
+            -name 'URBAN_LIFE_FINAL*.zip' -print -quit)"
           test -n "$ZIP_FILE"
-          mkdir extracted
+          mkdir -p extracted game
           unzip -q "$ZIP_FILE" -d extracted
-          PROJECT_FILE=$(find extracted -name project.godot -print -quit)
+          PROJECT_FILE="$(find extracted -type f \
+            -name project.godot -print -quit)"
           test -n "$PROJECT_FILE"
-          PROJECT_DIR=$(dirname "$PROJECT_FILE")
-          mkdir -p game
-          cp -a "$PROJECT_DIR/." game/
+          cp -a "$(dirname "$PROJECT_FILE")/." game/
           test -f game/project.godot
 
       - name: Generate Android export preset
@@ -102,7 +125,7 @@ jobs:
           version/name="1.0"
           PRESET
 
-      - name: Configure Android paths
+      - name: Configure Godot Android paths
         run: |
           mkdir -p "$HOME/.config/godot"
           cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF
@@ -118,6 +141,7 @@ jobs:
 
       - name: Export Android APK
         run: |
+          set -euxo pipefail
           mkdir -p build
           godot --headless --path game \
             --export-debug "Android" build/URBAN_LIFE.apk
