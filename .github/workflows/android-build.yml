@@ -1,0 +1,43 @@
+name: Build URBAN LIFE Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'URBAN_LIFE_FINAL*.zip'
+      - '.github/workflows/android-build.yml'
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    container:
+      image: barichello/godot-ci:4.3
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract game project
+        shell: bash
+        run: |
+          ZIP_FILE=$(find . -maxdepth 1 -type f -name 'URBAN_LIFE_FINAL*.zip' | head -n 1)
+          test -n "$ZIP_FILE"
+          unzip -q "$ZIP_FILE" -d extracted
+          find extracted/URBAN_LIFE_FINAL -mindepth 1 -maxdepth 1 ! -name '.github' -exec cp -a {} . \;
+          mkdir -p build
+          test -f project.godot
+          test -f export_presets.cfg
+
+      - name: Import project
+        run: godot --headless --editor --path . --quit
+
+      - name: Export Android APK
+        run: godot --headless --path . --export-debug "Android" build/URBAN_LIFE.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: URBAN-LIFE-Android-APK
+          path: build/URBAN_LIFE.apk
+          if-no-files-found: error
+          retention-days: 14
