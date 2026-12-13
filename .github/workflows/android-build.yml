@@ -10,57 +10,49 @@ on:
 jobs:
   android:
     runs-on: ubuntu-latest
-    container:
-      image: barichello/godot-ci:4.3
-
-    env:
-      ANDROID_HOME: /usr/lib/android-sdk
-      ANDROID_SDK_ROOT: /usr/lib/android-sdk
-      JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Prepare Android export environment
-        shell: bash
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
         run: |
-          set -euxo pipefail
-          echo "HOME=$HOME"
-          java -version
-          test -x "$JAVA_HOME/bin/java"
-          test -d "$ANDROID_HOME"
-          mkdir -p "$HOME/.local/share/godot/export_templates"
-          mkdir -p "$HOME/.config/godot"
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-33" "build-tools;33.0.2"
 
-          # The container image stores the matching Godot 4.3 templates under /root.
-          # GitHub Actions may set HOME=/github/home, so copy templates there.
-          if [ -d /root/.local/share/godot/export_templates/4.3.stable ]; then
-            cp -a /root/.local/share/godot/export_templates/4.3.stable "$HOME/.local/share/godot/export_templates/"
-          fi
+      - name: Install Godot 4.3 and templates
+        run: |
+          mkdir -p "$HOME/godot"
+          mkdir -p "$HOME/.local/share/godot/export_templates/4.3.stable"
 
-          cat > "$HOME/.config/godot/editor_settings-4.3.tres" <<EOF
-          [gd_resource type="EditorSettings" format=3]
-          [resource]
-          export/android/java_sdk_path = "$JAVA_HOME"
-          export/android/android_sdk_path = "$ANDROID_HOME"
-          export/android/debug_keystore = "/root/debug.keystore"
-          export/android/debug_keystore_user = "androiddebugkey"
-          export/android/debug_keystore_pass = "android"
-          export/android/force_system_user = false
-          export/android/timestamping_authority_url = ""
-          EOF
+          curl -L --fail -o "$HOME/godot/godot.zip" \
+            https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
 
-          if command -v sdkmanager >/dev/null 2>&1; then
-            yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
-            sdkmanager --sdk_root="$ANDROID_HOME" "platform-tools" "build-tools;33.0.2" "platforms;android-33"
-          fi
+          unzip -q "$HOME/godot/godot.zip" -d "$HOME/godot"
+          sudo install -m 0755 "$HOME/godot/Godot_v4.3-stable_linux.x86_64" /usr/local/bin/godot
+
+          curl -L --fail -o "$HOME/godot/templates.tpz" \
+            https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
+
+          mkdir -p "$HOME/godot/templates"
+          unzip -q "$HOME/godot/templates.tpz" -d "$HOME/godot/templates"
+
+          cp -a "$HOME/godot/templates/templates/." \
+            "$HOME/.local/share/godot/export_templates/4.3.stable/"
 
           test -f "$HOME/.local/share/godot/export_templates/4.3.stable/android_debug.apk"
           test -f "$HOME/.local/share/godot/export_templates/4.3.stable/android_release.apk"
 
       - name: Extract game project
-        shell: bash
         run: |
           set -euxo pipefail
           ZIP_FILE=$(find . -maxdepth 1 -type f -name 'URBAN_LIFE_FINAL*.zip' | head -n 1)
@@ -74,10 +66,20 @@ jobs:
           test -f project.godot
           test -f export_presets.cfg
 
+      - name: Configure Android SDK paths
+        run: |
+          mkdir -p "$HOME/.config/godot"
+          cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+          [resource]
+          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          EOF
+
       - name: Import project
         run: godot --headless --editor --path . --quit
 
-      - name: Export Android APK
+      - name: Export APK
         run: godot --headless --verbose --path . --export-debug "Android" build/URBAN_LIFE.apk
 
       - name: Verify APK
