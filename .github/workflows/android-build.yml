@@ -13,17 +13,63 @@ jobs:
     container:
       image: barichello/godot-ci:4.3
 
+    env:
+      ANDROID_HOME: /usr/lib/android-sdk
+      ANDROID_SDK_ROOT: /usr/lib/android-sdk
+      JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Prepare Android export environment
+        shell: bash
+        run: |
+          set -euxo pipefail
+          echo "HOME=$HOME"
+          java -version
+          test -x "$JAVA_HOME/bin/java"
+          test -d "$ANDROID_HOME"
+          mkdir -p "$HOME/.local/share/godot/export_templates"
+          mkdir -p "$HOME/.config/godot"
+
+          # The container image stores the matching Godot 4.3 templates under /root.
+          # GitHub Actions may set HOME=/github/home, so copy templates there.
+          if [ -d /root/.local/share/godot/export_templates/4.3.stable ]; then
+            cp -a /root/.local/share/godot/export_templates/4.3.stable "$HOME/.local/share/godot/export_templates/"
+          fi
+
+          cat > "$HOME/.config/godot/editor_settings-4.3.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+          [resource]
+          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/debug_keystore = "/root/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          export/android/force_system_user = false
+          export/android/timestamping_authority_url = ""
+          EOF
+
+          if command -v sdkmanager >/dev/null 2>&1; then
+            yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
+            sdkmanager --sdk_root="$ANDROID_HOME" "platform-tools" "build-tools;33.0.2" "platforms;android-33"
+          fi
+
+          test -f "$HOME/.local/share/godot/export_templates/4.3.stable/android_debug.apk"
+          test -f "$HOME/.local/share/godot/export_templates/4.3.stable/android_release.apk"
+
       - name: Extract game project
         shell: bash
         run: |
+          set -euxo pipefail
           ZIP_FILE=$(find . -maxdepth 1 -type f -name 'URBAN_LIFE_FINAL*.zip' | head -n 1)
           test -n "$ZIP_FILE"
+          rm -rf extracted
           unzip -q "$ZIP_FILE" -d extracted
-          find extracted/URBAN_LIFE_FINAL -mindepth 1 -maxdepth 1 ! -name '.github' -exec cp -a {} . \;
+          test -f extracted/URBAN_LIFE_FINAL/project.godot
+          cp -a extracted/URBAN_LIFE_FINAL/. .
+          rm -rf extracted
           mkdir -p build
           test -f project.godot
           test -f export_presets.cfg
@@ -32,7 +78,12 @@ jobs:
         run: godot --headless --editor --path . --quit
 
       - name: Export Android APK
-        run: godot --headless --path . --export-debug "Android" build/URBAN_LIFE.apk
+        run: godot --headless --verbose --path . --export-debug "Android" build/URBAN_LIFE.apk
+
+      - name: Verify APK
+        run: |
+          test -s build/URBAN_LIFE.apk
+          ls -lh build/URBAN_LIFE.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
